@@ -1,0 +1,101 @@
+name: Release Whisper Models
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag de la Release (ex. v1.0)'
+        required: true
+        default: 'v1.0'
+      models:
+        description: 'Modeles Whisper a empaqueter (separes par virgule)'
+        required: true
+        default: 'small,medium'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install faster-whisper
+        run: python -m pip install --upgrade pip && pip install --no-cache-dir faster-whisper
+
+      - name: Download and package Windows-compatible Whisper models
+        env:
+          MODELS_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.models || 'small,medium' }}
+        run: |
+          python - << 'PY'
+          import os
+          import shutil
+          import zipfile
+          from pathlib import Path
+          from faster_whisper import download_model
+
+          cache_dir = Path("work_models")
+          dist_dir = Path("dist")
+          cache_dir.mkdir(parents=True, exist_ok=True)
+          dist_dir.mkdir(parents=True, exist_ok=True)
+
+          models = [m.strip() for m in os.environ["MODELS_INPUT"].split(",") if m.strip()]
+          for name in models:
+              print(f"=== Telechargement du modele : {name} ===", flush=True)
+              download_model(name, cache_dir=str(cache_dir))
+
+              matches = [d for d in cache_dir.iterdir() if d.is_dir() and d.name.endswith(f"faster-whisper-{name}")]
+              if not matches:
+                  raise RuntimeError(f"Dossier cache introuvable pour {name}")
+              model_root = matches[0]
+
+              # Resoudre les symlinks Linux en fichiers reels (compatibilite Windows sans droits Admin)
+              snapshots_dir = model_root / "snapshots"
+              for p in list(snapshots_dir.rglob("*")):
+                  if p.is_symlink():
+                      target = p.resolve()
+                      p.unlink()
+                      shutil.copy2(target, p)
+
+              # Supprimer blobs/ et .locks/ pour eviter de doubler la taille du ZIP
+              for extra in (model_root / "blobs", cache_dir / ".locks"):
+                  if extra.exists():
+                      shutil.rmtree(extra)
+
+              zip_path = dist_dir / f"whisper-{name}.zip"
+              print(f"Compression vers {zip_path} ...", flush=True)
+              with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+                  for file_path in sorted(model_root.rglob("*")):
+                      if file_path.is_file():
+                          arcname = file_path.relative_to(cache_dir)
+                          zf.write(file_path, arcname)
+
+              size_mb = zip_path.stat().st_size / (1024 * 1024)
+              print(f"OK {zip_path.name} ({size_mb:.1f} Mo)", flush=True)
+              shutil.rmtree(model_root)
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          MODELS_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.models || 'small,medium' }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/whisper-*.zip --clobber
+          else
+            gh release create "$TAG_NAME" dist/whisper-*.zip \
+              --target "${{ github.sha }}" \
+              --title "$TAG_NAME" \
+              --notes "Modeles Whisper CTranslate2 ($MODELS_INPUT) pre-emballes pour Windows hors-ligne."
+          fi

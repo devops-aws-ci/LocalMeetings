@@ -1,0 +1,8 @@
+{
+  "initial_prompt": "Réunion professionnelle, compte rendu, suivi de projet, action, livrable, planning, environnement, serveur, base de données, mise en production.",
+  "remplacements": [
+    { "pattern": "\\bmep\\b", "replacement": "MEP" },
+    { "pattern": "\\bapi\\b", "replacement": "API" },
+    { "pattern": "\\bsql\\b", "replacement": "SQL" }
+  ]
+}

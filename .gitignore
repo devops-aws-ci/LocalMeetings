@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.flag
+*.wav
+*.mp3
+*.m4a
+*.zip
+models/
+captures/
+reunions/
+dist/
